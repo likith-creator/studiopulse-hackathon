@@ -91,6 +91,60 @@ function reducer(state, action) {
       }
       return { ...state, invoices: [newInvoice, ...state.invoices] }
     }
+    case 'SPLIT_INVOICE_MILESTONE': {
+      const id = action.payload?.id
+      const splitRatio = Number(action.payload?.splitRatio) || 0.5
+      const target = state.invoices.find((inv) => inv.id === id)
+      if (!target || target.status === 'Paid' || target.isRecoveryMilestone) {
+        return state
+      }
+      const originalAmount = Number(target.amount) || 0
+      if (originalAmount < 2000) return state
+
+      const milestoneAmount = Math.round(originalAmount * splitRatio)
+      const remainingAmount = originalAmount - milestoneAmount
+      const milestoneId = nextInvoiceId(state.invoices)
+      const pctLabel = `${Math.round(splitRatio * 100)}%`
+      const remPctLabel = `${100 - Math.round(splitRatio * 100)}%`
+
+      const milestoneInvoice = {
+        ...target,
+        id: milestoneId,
+        project: `${target.project || 'Retainer'} — ${pctLabel} UPI Milestone`,
+        amount: milestoneAmount,
+        dueDate: TODAY,
+        status: 'Pending',
+        timelineText: `Due today · ${pctLabel} UPI Recovery`,
+        avgDelayDays: 0,
+        isRecoveryMilestone: true,
+        parentInvoiceId: target.id,
+      }
+
+      const reducedDelay = Math.max(
+        0,
+        Math.round((Number(target.avgDelayDays) || 0) * 0.4)
+      )
+
+      const nextInvoices = []
+      for (const inv of state.invoices) {
+        if (inv.id === id) {
+          nextInvoices.push(milestoneInvoice)
+          nextInvoices.push({
+            ...inv,
+            project: inv.project?.includes('Balance')
+              ? inv.project
+              : `${inv.project || 'Retainer'} (${remPctLabel} Balance)`,
+            amount: remainingAmount,
+            avgDelayDays: reducedDelay,
+            hasRecoverySplit: true,
+          })
+        } else {
+          nextInvoices.push(inv)
+        }
+      }
+
+      return { ...state, invoices: nextInvoices }
+    }
     case 'ADD_BILL': {
       const p = action.payload ?? {}
       const bill = {
