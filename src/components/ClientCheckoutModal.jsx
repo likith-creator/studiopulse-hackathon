@@ -1,11 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
-import { BadgeCheck, CheckCircle2, Loader2, X } from 'lucide-react';
+import { BadgeCheck, CheckCircle2, Loader2, X, Zap } from 'lucide-react';
 import { useStore } from '../store.jsx';
 import { formatINR } from '../utils/format.js';
 
 const APPS = ['GPay', 'PhonePe', 'Paytm', 'BHIM UPI'];
 
-const APP_DOT = { GPay: 'bg-blue-500', PhonePe: 'bg-violet-600', Paytm: 'bg-sky-500', 'BHIM UPI': 'bg-orange-500' };
+const APP_DOT = {
+  GPay: 'bg-blue-500',
+  PhonePe: 'bg-violet-600',
+  Paytm: 'bg-sky-500',
+  'BHIM UPI': 'bg-orange-500',
+};
 
 export default function ClientCheckoutModal({ invoice, onClose, onFinish }) {
   const { dispatch } = useStore();
@@ -50,7 +55,9 @@ export default function ClientCheckoutModal({ invoice, onClose, onFinish }) {
             <BadgeCheck className="h-5 w-5 text-emerald-400" />
             <span className="font-semibold">Arjun Rao Design Studio</span>
           </div>
-          <p className="mt-1 text-xs text-slate-300">UPI ID: arjunrao@okicici • Secured by StudioPulse Pay</p>
+          <p className="mt-1 text-xs text-slate-300">
+            UPI ID: arjunrao@okicici • Secured by StudioPulse Pay
+          </p>
           <button
             type="button"
             aria-label="Close"
@@ -64,6 +71,13 @@ export default function ClientCheckoutModal({ invoice, onClose, onFinish }) {
 
         <div className="space-y-5 p-5">
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            {invoice.isRecoveryMilestone && (
+              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                <Zap className="h-3 w-3" />
+                50% Instant UPI Recovery Milestone
+                {invoice.parentInvoiceId ? ` · Split from ${invoice.parentInvoiceId}` : ''}
+              </div>
+            )}
             <p className="text-sm text-slate-500">{`${invoice.id} • ${invoice.project}`}</p>
             <p className="mt-1 text-sm text-slate-700">{`Billed to: ${invoice.client} (${invoice.company})`}</p>
             <p className="mt-3 text-3xl font-bold text-slate-900">{formatINR(invoice.amount)}</p>
@@ -118,7 +132,9 @@ export default function ClientCheckoutModal({ invoice, onClose, onFinish }) {
               <button
                 type="button"
                 onClick={() =>
-                  onFinish(`UPI Received! ${formatINR(invoice.amount)} from ${invoice.client} credited to cash.`)
+                  onFinish(
+                    `UPI Received! ${formatINR(invoice.amount)} from ${invoice.client} credited to cash.`
+                  )
                 }
                 className="mt-6 w-full rounded-xl bg-slate-900 py-3 font-semibold text-white hover:bg-slate-800"
               >

@@ -15,7 +15,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react'
-import { useStore } from '../store.jsx'
+import { TODAY, nextInvoiceId, useStore } from '../store.jsx'
 import { formatINR } from '../utils/format.js'
 import { scorePortfolioRisk } from '../utils/riskScorer.js'
 import StatCard from './ui/StatCard.jsx'
@@ -55,8 +55,9 @@ export default function ExecutivePulse({
   onNavigateTab,
   onShowToast,
 }) {
-  const { state } = useStore()
+  const { state, dispatch } = useStore()
   const [simulateDefault, setSimulateDefault] = useState(false)
+  const [recoveryResult, setRecoveryResult] = useState(null)
 
   // Baseline evaluation identifies the largest open counterparty for the 45-day shock
   const baseline = useMemo(
@@ -113,6 +114,102 @@ export default function ExecutivePulse({
     }
   }
 
+  const handleApplyRecoveryPlan = () => {
+    const target = metrics.topRecoveryInvoice
+    if (!target) {
+      onShowToast?.('No open invoice available to split')
+      return
+    }
+
+    // If already split, launch the existing 50% UPI milestone directly
+    if (target.isRecoveryMilestone) {
+      onChase?.({ ...target, autoOpenCheckout: true })
+      return
+    }
+    if (target.hasRecoverySplit) {
+      const existingMilestone = (state?.invoices || []).find(
+        (inv) => inv.parentInvoiceId === target.id && inv.status !== 'Paid'
+      )
+      if (existingMilestone) {
+        onChase?.({ ...existingMilestone, autoOpenCheckout: true })
+        return
+      }
+    }
+
+    const beforeRunwayDays = metrics.runwayDays
+    const beforeTrough = metrics.forecast.adjustedLowestPoint.balance
+    const beforePoints = metrics.forecast.points.map((p) => p.adjustedBalance)
+
+    const milestoneId = nextInvoiceId(state?.invoices || [])
+    const milestoneAmount = Math.round((Number(target.amount) || 0) * 0.5)
+    const milestoneInvoice = {
+      ...target,
+      id: milestoneId,
+      project: `${target.project || 'Retainer'} — 50% UPI Milestone`,
+      amount: milestoneAmount,
+      dueDate: TODAY,
+      status: 'Pending',
+      timelineText: 'Due today · 50% UPI Recovery',
+      avgDelayDays: 0,
+      isRecoveryMilestone: true,
+      parentInvoiceId: target.id,
+      autoOpenCheckout: true,
+    }
+
+    dispatch({
+      type: 'SPLIT_INVOICE_MILESTONE',
+      payload: { id: target.id, splitRatio: 0.5 },
+    })
+
+    if (simulateDefault) {
+      setSimulateDefault(false)
+    }
+
+    setRecoveryResult({
+      client: target.client,
+      parentId: target.id,
+      milestoneId,
+      milestoneAmount,
+      beforeRunwayDays,
+      beforeTrough,
+      beforePoints,
+      appliedAt: Date.now(),
+    })
+
+    onShowToast?.(
+      `Recovery Plan active: ${target.id} split into ${formatINR(milestoneAmount)} UPI milestone (${milestoneId})`
+    )
+    onChase?.(milestoneInvoice)
+  }
+
+  // Mini 90-day Reality Forecast sparkline coordinates for the Recovery Delta card
+  const sparkline = useMemo(() => {
+    if (!recoveryResult) return null
+    const afterPts = metrics.forecast.points.map((p) => p.adjustedBalance)
+    const beforePts = recoveryResult.beforePoints
+    const allVals = [0, ...afterPts, ...beforePts]
+    const minVal = Math.min(...allVals)
+    const maxVal = Math.max(...allVals, minVal + 1)
+    const w = 220
+    const h = 54
+    const toPath = (arr) =>
+      arr
+        .map((v, i) => {
+          const x = arr.length <= 1 ? 0 : (i * w) / (arr.length - 1)
+          const y = h - 4 - ((v - minVal) / (maxVal - minVal)) * (h - 8)
+          return `${x.toFixed(1)},${y.toFixed(1)}`
+        })
+        .join(' ')
+    const zeroY = h - 4 - ((0 - minVal) / (maxVal - minVal)) * (h - 8)
+    return {
+      w,
+      h,
+      zeroY,
+      beforeLine: toPath(beforePts),
+      afterLine: toPath(afterPts),
+    }
+  }, [recoveryResult, metrics.forecast.points])
+
   const runwayVariant =
     metrics.runwayDays >= 60 ? 'healthy' : metrics.runwayDays >= 35 ? 'watch' : 'critical'
 
@@ -130,6 +227,10 @@ export default function ExecutivePulse({
         ? 'critical'
         : 'watch'
 
+  const rescuedDelta = recoveryResult
+    ? metrics.runwayDays - recoveryResult.beforeRunwayDays
+    : 0
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
@@ -137,7 +238,7 @@ export default function ExecutivePulse({
       transition={SPRING_TRANSITION}
       className="flex flex-col gap-6"
     >
-      {/* 1-Click Hero Stress Bar */}
+      {/* 1-Click Hero Stress & Recovery Bar */}
       <div
         className={`relative overflow-hidden rounded-2xl border p-5 transition-colors sm:p-6 ${
           simulateDefault
@@ -154,7 +255,11 @@ export default function ExecutivePulse({
               </span>
               <StatusBadge
                 variant={simulateDefault ? 'critical' : 'healthy'}
-                label={simulateDefault ? '45-Day Default Shock Active' : `Ledger As Of ${metrics.today}`}
+                label={
+                  simulateDefault
+                    ? '45-Day Default Shock Active'
+                    : `Ledger As Of ${metrics.today}`
+                }
               />
             </div>
 
@@ -166,12 +271,23 @@ export default function ExecutivePulse({
 
             <p className="max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
               {simulateDefault
-                ? `90-day reality trough drops to ${formatINR(metrics.forecast.adjustedLowestPoint.balance)} (${metrics.runwayDays}d runway). Trigger a 50% UPI milestone split to rescue +${metrics.runwayRescuedDays} days immediately.`
+                ? `90-day reality trough drops to ${formatINR(metrics.forecast.adjustedLowestPoint.balance)} (${metrics.runwayDays}d runway). Click Apply Recovery Plan to split 50% into an instant UPI milestone.`
                 : 'Deterministic payment drift detection, >50% counterparty concentration scoring, 18% GST reserve readiness, and 1-click UPI recovery.'}
             </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-3">
+            {metrics.topRecoveryInvoice && (
+              <button
+                type="button"
+                onClick={handleApplyRecoveryPlan}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 shadow-sm transition-all hover:bg-emerald-400 sm:text-sm"
+              >
+                <Zap className="h-4 w-4" />
+                Apply Recovery Plan
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleToggleSimulation}
@@ -200,11 +316,104 @@ export default function ExecutivePulse({
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white backdrop-blur transition-colors hover:bg-white/20 sm:text-sm"
             >
               <Play className="h-3.5 w-3.5" />
-              Open Survival Solver
+              Survival Solver
             </button>
           </div>
         </div>
       </div>
+
+      {/* Animated Before-and-After Recovery Plan Banner */}
+      <AnimatePresence>
+        {recoveryResult && (
+          <motion.div
+            key={recoveryResult.appliedAt}
+            initial={{ opacity: 0, y: -10, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={SPRING_TRANSITION}
+            className="flex flex-col justify-between gap-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-indigo-50 p-5 shadow-sm lg:flex-row lg:items-center"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Recovery Plan Applied · {recoveryResult.client} ({recoveryResult.milestoneId})
+                  </h3>
+                  <StatusBadge
+                    variant="healthy"
+                    label={`${rescuedDelta >= 0 ? `+${rescuedDelta}` : rescuedDelta} Days Runway Delta`}
+                  />
+                </div>
+                <p className="text-xs text-slate-600">
+                  Split <span className="font-semibold">{recoveryResult.parentId}</span> into an immediate{' '}
+                  <span className="font-semibold text-emerald-700">
+                    50% UPI milestone ({formatINR(recoveryResult.milestoneAmount)})
+                  </span>
+                  . Reality Forecast Line lifted back to safety.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600">
+                    Before: {recoveryResult.beforeRunwayDays}d runway (Trough{' '}
+                    {formatINR(recoveryResult.beforeTrough)})
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 text-emerald-600" />
+                  <span className="rounded-lg border border-emerald-200 bg-emerald-100/80 px-2.5 py-1 font-bold text-emerald-900">
+                    After: {metrics.runwayDays}d runway (Trough{' '}
+                    {formatINR(metrics.forecast.adjustedLowestPoint.balance)})
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {sparkline && (
+              <div className="flex shrink-0 flex-col items-start gap-1 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 lg:items-end">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  90-Day Reality Curve (Before vs. After)
+                </span>
+                <svg
+                  width={sparkline.w}
+                  height={sparkline.h}
+                  viewBox={`0 0 ${sparkline.w} ${sparkline.h}`}
+                  className="overflow-visible"
+                >
+                  <line
+                    x1={0}
+                    x2={sparkline.w}
+                    y1={sparkline.zeroY}
+                    y2={sparkline.zeroY}
+                    stroke="#cbd5e1"
+                    strokeWidth="1"
+                    strokeDasharray="4 3"
+                  />
+                  <polyline
+                    points={sparkline.beforeLine}
+                    fill="none"
+                    stroke="#fb7185"
+                    strokeWidth="1.75"
+                    strokeDasharray="4 3"
+                  />
+                  <motion.g
+                    initial={{ opacity: 0.3, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={SPRING_TRANSITION}
+                  >
+                    <polyline
+                      points={sparkline.afterLine}
+                      fill="none"
+                      stroke="#059669"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    />
+                  </motion.g>
+                </svg>
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 4 Headline FinTech KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -285,7 +494,7 @@ export default function ExecutivePulse({
                 ? `50% UPI split (${formatINR(metrics.rescueInflow)}) on ${metrics.topRecoveryInvoice.client}`
                 : 'All invoices settled'
             }
-            delta="1-click UPI milestone recovery"
+            delta="Click to apply 50% UPI recovery"
             deltaTone="positive"
             badge={{
               variant: 'healthy',
@@ -293,13 +502,7 @@ export default function ExecutivePulse({
             }}
             icon={Zap}
             highlight={simulateDefault}
-            onClick={() => {
-              if (metrics.topRecoveryInvoice && onChase) {
-                onChase(metrics.topRecoveryInvoice)
-              } else {
-                onNavigateTab?.('What-If Simulator')
-              }
-            }}
+            onClick={handleApplyRecoveryPlan}
           />
         </motion.div>
       </div>
