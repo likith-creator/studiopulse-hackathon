@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BrainCircuit,
   CheckCircle2,
+  FileWarning,
   Flame,
   Landmark,
   Play,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useStore } from '../store.jsx'
 import { formatINR } from '../utils/format.js'
+import { scorePortfolioRisk } from '../utils/riskScorer.js'
 import StatCard from './ui/StatCard.jsx'
 import StatusBadge from './ui/StatusBadge.jsx'
 
@@ -47,12 +49,6 @@ function getAvatarClass(name = '') {
   return AVATAR_PALETTES[Math.abs(hash)]
 }
 
-function parseDateSafe(dateStr) {
-  if (!dateStr) return null
-  const parsed = new Date(dateStr)
-  return Number.isNaN(parsed.getTime()) ? null : parsed
-}
-
 export default function ExecutivePulse({
   onChase,
   onMarkPaid,
@@ -62,170 +58,55 @@ export default function ExecutivePulse({
   const { state } = useStore()
   const [simulateDefault, setSimulateDefault] = useState(false)
 
+  // Baseline evaluation identifies the largest open counterparty for the 45-day shock
+  const baseline = useMemo(
+    () =>
+      scorePortfolioRisk({
+        cashOnHand: state?.cashOnHand,
+        invoices: state?.invoices,
+        upcomingBills: state?.upcomingBills,
+        horizonDays: 90,
+      }),
+    [state?.cashOnHand, state?.invoices, state?.upcomingBills]
+  )
+
+  const shockClientName =
+    simulateDefault && baseline.shockTargetClient
+      ? baseline.shockTargetClient.client
+      : null
+
   const metrics = useMemo(() => {
-    const cashOnHand = Number(state?.cashOnHand ?? 0)
-    const invoices = Array.isArray(state?.invoices) ? state.invoices : []
-    const rawBills = state?.bills ?? state?.upcomingBills ?? state?.expenses ?? []
-    const bills = Array.isArray(rawBills) ? rawBills : []
+    if (!simulateDefault || !shockClientName) return baseline
+    return scorePortfolioRisk({
+      cashOnHand: state?.cashOnHand,
+      invoices: state?.invoices,
+      upcomingBills: state?.upcomingBills,
+      shockClientName,
+      shockExtraDays: 45,
+      horizonDays: 90,
+    })
+  }, [
+    baseline,
+    simulateDefault,
+    shockClientName,
+    state?.cashOnHand,
+    state?.invoices,
+    state?.upcomingBills,
+  ])
 
-    // Reference date anchored to latest invoice/bill context or current date
-    const allDates = [
-      ...invoices.map((inv) => parseDateSafe(inv.dueDate)),
-      ...bills.map((b) => parseDateSafe(b.dueDate)),
-    ].filter(Boolean)
-    const referenceDate =
-      allDates.length > 0
-        ? new Date(Math.min(...allDates.map((d) => d.getTime())))
-        : new Date()
-
-    const openInvoices = invoices.filter((inv) => inv.status !== 'Paid')
-    const paidInvoices = invoices.filter((inv) => inv.status === 'Paid')
-
-    // Group open receivables by client to detect concentration and drift
-    const clientMap = new Map()
-    for (const inv of openInvoices) {
-      const clientName = inv.client || 'Unnamed Client'
-      const amount = Number(inv.amount ?? 0)
-      const due = parseDateSafe(inv.dueDate)
-      const rawDaysOverdue =
-        inv.status === 'Overdue'
-          ? Math.max(
-              1,
-              due
-                ? Math.round((referenceDate.getTime() - due.getTime()) / 86400000) + 7
-                : 14
-            )
-          : 0
-
-      if (!clientMap.has(clientName)) {
-        clientMap.set(clientName, {
-          client: clientName,
-          totalOpen: 0,
-          overdueAmount: 0,
-          maxDaysOverdue: 0,
-          invoices: [],
-          primaryInvoice: inv,
-        })
-      }
-      const entry = clientMap.get(clientName)
-      entry.totalOpen += amount
-      if (inv.status === 'Overdue') {
-        entry.overdueAmount += amount
-        entry.maxDaysOverdue = Math.max(entry.maxDaysOverdue, rawDaysOverdue)
-      }
-      entry.invoices.push(inv)
-      if (amount > Number(entry.primaryInvoice?.amount ?? 0) || inv.status === 'Overdue') {
-        entry.primaryInvoice = inv
-      }
-    }
-
-    const totalOpenReceivables = openInvoices.reduce(
-      (sum, inv) => sum + Number(inv.amount ?? 0),
-      0
-    )
-
-    const clientProfiles = Array.from(clientMap.values())
-      .map((entry) => {
-        const concentrationPct =
-          totalOpenReceivables > 0
-            ? Math.round((entry.totalOpen / totalOpenReceivables) * 100)
-            : 0
-        const riskScore =
-          (entry.overdueAmount > 0 ? 45 : 10) +
-          Math.min(30, entry.maxDaysOverdue * 1.5) +
-          (concentrationPct >= 50 ? 25 : concentrationPct >= 30 ? 12 : 0)
-
-        return {
-          ...entry,
-          concentrationPct,
-          riskScore: Math.min(99, Math.round(riskScore)),
-        }
-      })
-      .sort((a, b) => b.riskScore - a.riskScore || b.totalOpen - a.totalOpen)
-
-    // Largest open client serves as the 45-day default shock target
-    const shockTargetClient =
-      [...clientProfiles].sort((a, b) => b.totalOpen - a.totalOpen)[0] ?? null
-    const shockAmount = simulateDefault && shockTargetClient ? shockTargetClient.totalOpen : 0
-
-    // Monthly burn calculation from upcoming bills (with safe MSME baseline fallback)
-    const totalBillsAmount = bills.reduce(
-      (sum, bill) => sum + Number(bill.amount ?? 0),
-      0
-    )
-    const monthlyBurn = totalBillsAmount > 0 ? Math.max(totalBillsAmount, 95000) : 165000
-    const dailyBurn = monthlyBurn / 30
-
-    // Expected 90-day collectible cash after haircutting overdue and simulated 45-day default
-    const baselineOverdue = openInvoices
-      .filter((inv) => inv.status === 'Overdue')
-      .reduce((sum, inv) => sum + Number(inv.amount ?? 0), 0)
-
-    const receivablesAtRisk = Math.min(
-      totalOpenReceivables,
-      baselineOverdue +
-        (simulateDefault && shockTargetClient
-          ? shockTargetClient.totalOpen - shockTargetClient.overdueAmount
-          : 0)
-    )
-
-    const reliableInflows = Math.max(0, totalOpenReceivables - receivablesAtRisk)
-    const effectiveLiquidity = cashOnHand + reliableInflows * 0.85
-    const rawRunwayDays = Math.round(effectiveLiquidity / Math.max(1, dailyBurn))
-    const runwayDays = Math.max(6, Math.min(180, rawRunwayDays))
-
-    // 18% GST Reserve Readiness (earmarked on billed/collected cycle)
-    const gstBaseVolume =
-      paidInvoices.reduce((s, i) => s + Number(i.amount ?? 0), 0) +
-      totalOpenReceivables * 0.5
-    const estimatedGstLiability = Math.round((gstBaseVolume * 0.18) / 1.18)
-    const postDefaultCash = Math.max(0, cashOnHand - shockAmount * 0.35)
-    const gstCoveragePct =
-      estimatedGstLiability > 0
-        ? Math.min(100, Math.round((postDefaultCash / estimatedGstLiability) * 100))
-        : 100
-
-    // Runway Rescued via 50% immediate UPI milestone split on top risk client
-    const topRecoveryInvoice =
-      shockTargetClient?.primaryInvoice ?? clientProfiles[0]?.primaryInvoice ?? null
-    const rescueInflow = topRecoveryInvoice
-      ? Math.round(Number(topRecoveryInvoice.amount ?? 0) * 0.5)
+  const shockAmount =
+    simulateDefault && baseline.shockTargetClient
+      ? baseline.shockTargetClient.totalOpen
       : 0
-    const runwayRescuedDays = Math.max(
-      1,
-      Math.round(rescueInflow / Math.max(1, dailyBurn))
-    )
 
-    // Upcoming obligation pressure window (GST + fixed bills)
-    const nextCriticalBill =
-      bills
-        .filter((b) => b.status !== 'Paid')
-        .sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0))[0] ?? null
-
-    return {
-      cashOnHand,
-      totalOpenReceivables,
-      monthlyBurn,
-      runwayDays,
-      estimatedGstLiability,
-      gstCoveragePct,
-      receivablesAtRisk,
-      runwayRescuedDays,
-      rescueInflow,
-      topRecoveryInvoice,
-      clientProfiles,
-      shockTargetClient,
-      shockAmount,
-      nextCriticalBill,
-    }
-  }, [state, simulateDefault])
+  const runwayDelta = metrics.runwayDays - baseline.runwayDays
 
   const handleToggleSimulation = () => {
     const next = !simulateDefault
     setSimulateDefault(next)
-    if (next && metrics.shockTargetClient) {
+    if (next && baseline.shockTargetClient) {
       onShowToast?.(
-        `Stress test active: +45d delay simulated on ${metrics.shockTargetClient.client}`
+        `Stress test active: +45d delay simulated on ${baseline.shockTargetClient.client}`
       )
     } else {
       onShowToast?.('Baseline liquidity forecast restored')
@@ -273,24 +154,24 @@ export default function ExecutivePulse({
               </span>
               <StatusBadge
                 variant={simulateDefault ? 'critical' : 'healthy'}
-                label={simulateDefault ? '45-Day Default Shock Active' : 'Live Ledger Monitored'}
+                label={simulateDefault ? '45-Day Default Shock Active' : `Ledger As Of ${metrics.today}`}
               />
             </div>
 
             <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-              {simulateDefault && metrics.shockTargetClient
-                ? `Stress Alert: ${metrics.shockTargetClient.client} delayed +45 days (${formatINR(metrics.shockAmount)})`
+              {simulateDefault && shockClientName
+                ? `Stress Alert: ${shockClientName} delayed +45 days (${formatINR(shockAmount)})`
                 : 'Arjun Rao Design Studio — Treasury & Receivable Pulse'}
             </h2>
 
             <p className="max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
               {simulateDefault
-                ? `Runway compressed to ${metrics.runwayDays} days. Trigger a 50% UPI milestone split to rescue +${metrics.runwayRescuedDays} days of operating buffer immediately.`
-                : 'Continuous behavioral drift detection, 18% GST reserve readiness, and instant UPI recovery execution across active studio retainers.'}
+                ? `90-day reality trough drops to ${formatINR(metrics.forecast.adjustedLowestPoint.balance)} (${metrics.runwayDays}d runway). Trigger a 50% UPI milestone split to rescue +${metrics.runwayRescuedDays} days immediately.`
+                : 'Deterministic payment drift detection, >50% counterparty concentration scoring, 18% GST reserve readiness, and 1-click UPI recovery.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={handleToggleSimulation}
@@ -332,8 +213,12 @@ export default function ExecutivePulse({
             eyebrow="90-Day Cash Runway"
             value={`${metrics.runwayDays} Days`}
             subtext={`Burn ~${formatINR(metrics.monthlyBurn)}/mo · Cash ${formatINR(metrics.cashOnHand)}`}
-            delta={simulateDefault ? '-28 Days under +45d shock' : 'Safe threshold: 60d'}
-            deltaTone={simulateDefault ? 'negative' : 'positive'}
+            delta={
+              simulateDefault
+                ? `${runwayDelta <= 0 ? runwayDelta : `-${Math.abs(runwayDelta)}`}d under +45d shock`
+                : `90d delay gap: ${formatINR(metrics.forecast.maxDelayGap)}`
+            }
+            deltaTone={simulateDefault || metrics.runwayDays < 45 ? 'negative' : 'positive'}
             badge={{
               variant: runwayVariant,
               label:
@@ -374,8 +259,8 @@ export default function ExecutivePulse({
             subtext={`Of ${formatINR(metrics.totalOpenReceivables)} total open ledger`}
             delta={
               simulateDefault
-                ? `Includes ${formatINR(metrics.shockAmount)} stressed`
-                : `${metrics.clientProfiles.filter((c) => c.overdueAmount > 0).length} overdue counterparties`
+                ? `Includes ${formatINR(shockAmount)} shocked`
+                : `${metrics.overdueCount} overdue · ${metrics.anomalyCount} flags`
             }
             deltaTone={metrics.receivablesAtRisk > 0 ? 'negative' : 'positive'}
             badge={{
@@ -427,14 +312,14 @@ export default function ExecutivePulse({
               <BrainCircuit className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900">
                   AI Counterparty Risk & Reasoning Trace
                 </h3>
-                <StatusBadge variant="neutral" label="Deterministic Audit" />
+                <StatusBadge variant="neutral" label="Deterministic Risk Engine" />
               </div>
               <p className="text-xs text-slate-500">
-                Explains payment drift, single-client concentration (&gt;50%), and upcoming GST/bill collisions
+                Scores payment drift, &gt;50% single-client concentration, milestone/GSTIN anomalies, and upcoming bill collisions
               </p>
             </div>
           </div>
@@ -458,40 +343,10 @@ export default function ExecutivePulse({
           <div className="mt-4 divide-y divide-slate-100">
             <AnimatePresence initial={false}>
               {metrics.clientProfiles.slice(0, 4).map((profile) => {
-                const isShocked =
-                  simulateDefault && metrics.shockTargetClient?.client === profile.client
-                const badgeVariant =
-                  isShocked || profile.riskScore >= 65
-                    ? 'critical'
-                    : profile.riskScore >= 35
-                      ? 'watch'
-                      : 'healthy'
-
-                const reasoningLines = []
-                if (isShocked) {
-                  reasoningLines.push(
-                    `Simulated +45-day default locks ${formatINR(profile.totalOpen)} past the next 18% GST filing window.`
-                  )
-                }
-                if (profile.overdueAmount > 0) {
-                  reasoningLines.push(
-                    `${formatINR(profile.overdueAmount)} overdue (~${profile.maxDaysOverdue}d drift), directly compressing liquid cash buffer.`
-                  )
-                }
-                if (profile.concentrationPct >= 50) {
-                  reasoningLines.push(
-                    `High concentration: accounts for ${profile.concentrationPct}% of total studio receivables.`
-                  )
-                } else {
-                  reasoningLines.push(
-                    `Represents ${profile.concentrationPct}% of open receivables across ${profile.invoices.length} invoice(s).`
-                  )
-                }
-                if (metrics.nextCriticalBill && (isShocked || profile.overdueAmount > 0)) {
-                  reasoningLines.push(
-                    `Threatens coverage for upcoming ${metrics.nextCriticalBill.name || 'fixed obligation'} (${formatINR(metrics.nextCriticalBill.amount)}).`
-                  )
-                }
+                const badgeVariant = profile.isShocked ? 'critical' : profile.riskTier
+                const hasComplianceFlag = profile.anomalies.some(
+                  (a) => a.code === 'MILESTONE_SPIKE' || a.code === 'MISSING_GSTIN'
+                )
 
                 return (
                   <motion.div
@@ -501,7 +356,7 @@ export default function ExecutivePulse({
                     animate={{ opacity: 1, y: 0 }}
                     transition={SPRING_TRANSITION}
                     className={`flex flex-col justify-between gap-4 py-4 first:pt-1 last:pb-1 lg:flex-row lg:items-center ${
-                      isShocked ? 'rounded-xl bg-rose-50/60 px-3' : ''
+                      profile.isShocked ? 'rounded-xl bg-rose-50/60 px-3' : ''
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
@@ -522,16 +377,22 @@ export default function ExecutivePulse({
                             variant={badgeVariant}
                             label={`Risk Score ${profile.riskScore}/100`}
                           />
-                          {profile.concentrationPct >= 50 && (
+                          {profile.hasConcentrationRisk && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
                               <AlertTriangle className="h-3 w-3" />
                               {profile.concentrationPct}% Concentration
                             </span>
                           )}
+                          {hasComplianceFlag && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
+                              <FileWarning className="h-3 w-3" />
+                              Anomaly Flag
+                            </span>
+                          )}
                         </div>
 
                         <ul className="space-y-1 text-xs text-slate-600">
-                          {reasoningLines.map((line, idx) => (
+                          {profile.reasoning.map((line, idx) => (
                             <li key={idx} className="flex items-start gap-1.5">
                               <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
                               <span>{line}</span>
@@ -548,8 +409,8 @@ export default function ExecutivePulse({
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {profile.overdueAmount > 0
-                            ? `${formatINR(profile.overdueAmount)} overdue`
-                            : 'Scheduled receivable'}
+                            ? `${formatINR(profile.overdueAmount)} overdue · ETA ${profile.latestExpectedDate}`
+                            : `Expected ${profile.latestExpectedDate}`}
                         </div>
                       </div>
 
