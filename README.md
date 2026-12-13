@@ -1,108 +1,100 @@
-# StudioPulse — Financial Back Office for Creative Studios
+# StudioPulse v3 — AI Liquidity & Payment Risk Copilot for Creative Studios
 
-StudioPulse is a deterministic financial operations workspace for solo freelance designers and 1–5 person creative studios in India. It is modelled on Arjun Rao Design Studio, Bengaluru. It turns scattered deal chat, overdue receivables and upcoming bills into one cash-position view, then stress-tests that view against late payments. It runs entirely in the browser, needs no API keys, and formats every amount in INR.
+StudioPulse v3 is a deterministic financial operations workspace and liquidity risk copilot for solo freelance designers and 1–5 person creative studios in India, built for **Finance Next Hackathon 2026** (Proton Solutions). Modelled on **Arjun Rao Design Studio, Bengaluru**, it turns scattered deal chat, overdue receivables, 18% GST obligations, and upcoming bills into one real-time cash-position and counterparty-risk view, then stress-tests and rescues cash runway with 1-click 50% UPI milestone splits. It runs entirely in the browser, needs no API keys, and formats every amount in INR (`₹`).
 
-> **Judge's note:** the app works fully offline with no keys. The only optional network feature is AI Deep Parse, which uses a Gemini key you supply and falls back to the local parser on any error.
+> **Judge's note:** the app works fully offline with no keys. All risk scores, 90-day forecasts, GST reserve checks, and recovery splits run deterministically in the browser. The only optional network feature is AI Deep Parse, which uses a Gemini key you supply and falls back to the local parser on any error.
 
 ---
 
 ## The Problem & Business Viability
 
-Creative studios lose money in three predictable ways:
+Creative studios lose money in four predictable ways:
 
 1. **Deals are captured in unstructured chat and voice.** A rate agreed on WhatsApp or in a voice note never becomes an invoice unless someone retypes it.
-2. **Due dates on printed invoices create an illusion of cash.** Chronic late payers make a ₹65,000 invoice "due in 30 days" look like money in the bank, when it may not arrive for months.
-3. **Chasing is manual, and double-billing is easy to miss.** Founders chase payments by hand, and a payment confirmed over chat can be billed a second time.
+2. **Due dates on printed invoices create an illusion of cash.** Chronic late payers make a ₹65,000 invoice "due in 30 days" look like money in the bank, when it may not arrive for months—colliding silently with rent, payroll, and 18% GSTR-3B filings.
+3. **Single-client concentration & payment drift go unnoticed until a crunch hits.** When one client holds >50% of open receivables and drifts past due dates, a 45-day delay wipes out studio runway.
+4. **Chasing is manual, and double-billing is easy to miss.** Founders chase full lump-sum payments by hand instead of splitting stalled invoices into immediate UPI milestones, and payments confirmed over chat can be billed twice.
 
 ### Unit Economics
 
-| Dimension | Position |
-|---|---|
-| Target customer | Solo freelance designers and 1–5 person creative studios in India |
-| Pricing | ₹499/month Solo Plan |
-| Time saved | About 4.5 hours a week (not yet measured) |
-| ROI | One overdue ₹65,000 invoice recovered pays for about 130 months (roughly 10.9 years) of the ₹499 plan |
+| Dimension       | Position                                                                                              |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| Target customer | Solo freelance designers and 1–5 person creative studios in India                                     |
+| Pricing         | ₹499/month Solo Plan                                                                                  |
+| Time saved      | About 4.5 hours a week (not yet measured)                                                             |
+| ROI             | One overdue ₹65,000 invoice recovered pays for about 130 months (roughly 10.9 years) of the ₹499 plan |
 
 ---
 
 ## Core Capabilities
 
-| Module | What it solves | Deterministic logic |
-|---|---|---|
-| Command Center & Morning Briefing | Shows whether this month's cash covers this month's bills | Cash, bills, shortfall and overdue totals computed directly from seeded state |
-| Live Mic-to-Invoice & WhatsApp Parser | Turns a spoken or pasted deal into a structured invoice | Rule-based parser for amounts, dates and intents |
-| Follow-Up Studio & UPI Checkout | Chases overdue clients and records payment | Message templates and a UPI checkout that dispatches `MARK_PAID` |
-| 90-Day Forecast | Shows when cash will arrive and when it will run short | Day-by-day projection of receivables and bills |
-| What-If Stress Simulator | Tests the plan against late payment | Scenario engine with ranked recovery moves |
-| GST Invoice Print | Produces a printable, GST-formatted invoice | Fixed tax split derived from the invoice total |
-| Ledger & Bills | Tracks every receivable and upcoming bill | Status-based totals across the ledger |
+| Module                                 | What it solves                                                                                     | Deterministic logic                                                                                        |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Executive Pulse & 45-Day Default Shock | Surfaces 90-day runway, 18% GST readiness, receivables at risk, and 1-click default stress testing | Portfolio risk scoring (`riskScorer.js`) + 90-day delay-adjusted cash projection                           |
+| AI Counterparty Risk & Reasoning Trace | Explains which clients threaten solvency and why                                                   | Scores drift (`avgDelayDays`), `>50%` concentration, milestone spikes, missing GSTINs, and bill collisions |
+| 1-Click 50% UPI Recovery Plan          | Converts stalled lump-sum invoices into immediate partial liquidity                                | Reducer action `SPLIT_INVOICE_MILESTONE` creates a 50% UPI milestone due today + pre-filled checkout       |
+| Command Center & Morning Briefing      | Shows whether this month's cash covers this month's bills                                          | Cash, bills, shortfall and overdue totals computed directly from seeded state                              |
+| Live Mic-to-Invoice & WhatsApp Parser  | Turns a spoken or pasted deal into a structured invoice                                            | Rule-based parser for Indian currency forms, dates, and intents (`en-IN` Web Speech API)                   |
+| Follow-Up Studio & UPI Checkout        | Chases overdue clients and records payment                                                         | Tone-adaptive WhatsApp reminders and simulated UPI checkout dispatching `MARK_PAID`                        |
+| 90-Day Forecast                        | Shows when cash will arrive and when it will run short                                             | Day-by-day projection comparing contractual due dates vs. delay-adjusted reality                           |
+| What-If Stress Simulator               | Tests the plan against multi-client late payments                                                  | 60-day scenario engine with ranked recovery moves and 1-click 50% UPI recovery execution                   |
+| GST Invoice Print                      | Produces a printable, GST-formatted invoice                                                        | Fixed 18% inclusive tax split (`9% CGST + 9% SGST`) derived from invoice total                             |
+| Ledger & Bills                         | Tracks every receivable and upcoming bill                                                          | Status-based totals across the ledger                                                                      |
 
-**Command Center**
-- Shows ₹48,500 of bank cash against ₹68,500 of upcoming bills.
-- Reports a ₹20,000 shortfall (₹68,500 − ₹48,500).
-- Shows ₹1,38,000 overdue across 3 invoices.
-- Presents these four KPI cards: bank balance, upcoming bills, shortfall and overdue receivables.
+**Executive Pulse (Default Landing View)**
 
-**Morning Briefing**
-- Summarises the day's priorities in three sub-cards.
-- Is collapsed by default; expand it to read the full briefing.
-- Includes the SaaS ROI card, which expresses the plan price against recovered invoices.
+- Displays four headline treasury and risk KPIs: **90-Day Cash Runway**, **GST Reserve Readiness (18%)**, **Receivables at Risk**, and **Runway Rescued**.
+- **Simulate 45-Day Client Default** shocks the largest open counterparty by `+45 days` in one click, recalculating runway compression, bill collisions, and receivables at risk.
+- **AI Counterparty Risk & Reasoning Trace** ranks open clients (`0–100` risk score) with bulleted audit explanations (overdue breach, historical drift, `>50%` concentration flag, `>=1.75x` milestone spike, missing B2B GSTIN above ₹50,000).
+- **Apply Recovery Plan** splits the highest-risk stalled invoice into an immediate **50% UPI milestone due today**, opens `FollowUpDrawer` + `ClientCheckoutModal`, and renders a before-and-after runway delta and 90-day Reality Curve sparkline.
+
+**Command Center & Morning Briefing**
+
+- Shows ₹48,500 of bank cash against ₹68,500 of upcoming bills, reporting a ₹20,000 shortfall (₹68,500 − ₹48,500) and ₹1,38,000 overdue across 3 seeded invoices.
+- Summarises the day's priorities in three collapsible sub-cards alongside the SaaS ROI card.
 
 **Live Mic-to-Invoice & WhatsApp Parser**
-- Uses the Web Speech API (`SpeechRecognition` or `webkitSpeechRecognition`) with `lang` set to `en-IN`, exposed as "Speak Deal".
-- Shows an amber notice in browsers without speech recognition support.
+
+- Uses the Web Speech API (`SpeechRecognition` or `webkitSpeechRecognition`) with `lang` set to `en-IN`, exposed as "Speak Deal", with an amber fallback notice in unsupported browsers.
 - Parses amounts such as `45k`, `45 thousand`, `1.5 lakh`, `1.5L`, `2 lakhs`, `one lakh fifty thousand` (₹1,50,000), `Rs`, `₹`, `INR` and comma-separated numbers.
-- Parses dates in `YYYY-MM-DD`, `DD/MM/YYYY`, month-name and relative forms.
-- Recognises three intents: `create_invoice`, `mark_paid` and `outgoing_expense`.
+- Parses dates in `YYYY-MM-DD`, `DD/MM/YYYY`, month-name and relative forms, recognising `create_invoice`, `mark_paid` and `outgoing_expense`.
 
 **Follow-Up Studio & UPI Checkout**
-- The follow-up drawer prepares a reminder for each overdue client.
-- UPI checkout offers GPay, PhonePe, Paytm and BHIM UPI.
-- Verification takes 800 ms and returns UTR `#4298104921`.
-- A successful checkout dispatches `MARK_PAID`.
 
-**90-Day Forecast**
-- Projects bank cash over 90 days from receivables and bills.
-- The Compare Reality toggle overlays the reality curve on the base projection.
+- Prepares Friendly Nudge, Firm Professional, or Final Notice reminders (plus dedicated 50% UPI recovery milestone copy when split).
+- UPI checkout supports GPay, PhonePe, Paytm and BHIM UPI; verification takes 800 ms, returns UTR `#4298104921`, and dispatches `MARK_PAID`.
 
-**What-If Stress Simulator**
-- The "Bad Day: 5 Clients +20 Days Late" scenario delays five invoices by 20 days against ₹48,500 of cash.
-- The first negative balance falls on 2026-12-10, at −₹8,000.
-- Recovery moves are ranked by impact:
-  - Chase Aarav Mehta: +₹65,000.
-  - 3% Early-Pay Incentive: +₹48,500, at a cost of 3%.
-  - Defer Non-Rent Bill 14 days: +₹22,000 (Junior Motion Designer).
-- Deferral length is set by `DEFER_DAYS = 14` in `src/utils/whatIfSimulator.js`.
+**90-Day Forecast & What-If Stress Simulator**
 
-**GST Invoice Print**
-- Uses GSTIN `29AABCA1234F1Z5`, Place of Supply Karnataka (`29`) and SAC `998314`.
-- Treats the 18% GST as inclusive, split into CGST 9% and SGST 9%.
-- The grand total equals the invoice amount.
+- **90-Day Forecast** overlays the delay-adjusted Reality curve onto the Optimistic due-date curve via **Compare Reality**.
+- **What-If Simulator** tests custom per-client delays (`0–45d`) or presets (**Key Client +15 Days Late**, **Bad Day: 5 Clients +20 Days Late** — which drops balance to −₹8,000 on `2026-12-10`), ranks recovery moves (+₹65,000 Chase Aarav Mehta, +₹48,500 3% Early-Pay Incentive, +₹22,000 Defer Junior Motion Designer 14 days via `DEFER_DAYS = 14`), and lets you execute **Apply Recovery Plan** directly from the crunch banner or solver cards.
 
-**Ledger & Bills**
-- Lists all six seeded invoices and four upcoming bills.
-- Paying INV-101 takes bank balance from ₹48,500 to ₹1,13,500.
+**GST Invoice Print & Ledger**
+
+- Uses GSTIN `29AABCA1234F1Z5`, Place of Supply Karnataka (`29`) and SAC `998314`, splitting 18% inclusive GST into CGST 9% and SGST 9%.
+- Lists all six seeded invoices and four upcoming bills; paying `INV-101` takes bank balance from ₹48,500 to ₹1,13,500.
 
 > **Double-Billing Smart Guard:** when a pasted message describes a payment that has already been received (for example, "bhej diye" or "UPI se"), the parser raises a `mark_paid` intent and checks it against the ledger before creating anything. This blocks a second invoice for money that has already arrived.
 
-> **Honesty notes:** the forecast, simulator and ROI figures are deterministic calculations on seeded data, not predictions from a model. The 4.5-hour time saving has not been measured.
+> **Honesty notes:** the risk scores, forecast, simulator and ROI figures are deterministic rule-based calculations on seeded data, not predictions from a trained ML model. The 4.5-hour time saving has not been measured.
 
 ---
 
 ## 90-Second Judge Walkthrough
 
-1. **Open Command Center.** Note the bank balance of ₹48,500 and the bills total of ₹68,500.
-2. **Read the Morning Briefing.** It is collapsed by default, so expand it.
-3. **Note the ₹20,000 shortfall** shown on the KPI cards.
-4. **Mark Paid on INV-101** (Aarav Mehta, ₹65,000). Watch Bank Balance move from ₹48,500 to ₹1,13,500.
+1. **Start on Executive Pulse.** Inspect the 4 headline KPIs (**90-Day Cash Runway**, **GST Reserve Readiness**, **Receivables at Risk**, **Runway Rescued**) and the **AI Counterparty Risk & Reasoning Trace**.
+2. **Trigger a 45-Day Default Shock.** Click **Simulate 45-Day Client Default** in the hero banner to see how a +45d delay on the top counterparty compresses runway and exposes bill collisions.
+3. **Execute 1-Click 50% UPI Recovery.** Click **Apply Recovery Plan** to split the stalled invoice into a **50% immediate UPI milestone due today**, simulate payment in **Client UPI Checkout** (GPay / PhonePe / Paytm / BHIM UPI), and watch cash on hand, runway delta, and the 90-day Reality sparkline recover.
+4. **Open Command Center.** Expand the collapsed **Morning Briefing**, verify the ₹48,500 bank balance vs. ₹68,500 bills (₹20,000 shortfall), and click **Mark Paid** on `INV-101` (Aarav Mehta, ₹65,000) to see Bank Balance move to ₹1,13,500.
 5. **Open Invoices** and paste this message into the WhatsApp parser:
+
    > "Arjun bhai, Rohan Verma (TechSpark Labs) ne 28k bhej diye UPI se just now for pitch deck."
 
-   The Double-Billing Smart Guard flags it as a payment already received.
-6. **Open What-If Simulator** and press **"Bad Day: 5 Clients +20 Days Late."** The result shows a −₹8,000 shortfall on 10 December and the ranked recovery moves.
-7. **Open 90-Day Forecast** and toggle **Compare Reality** to overlay the reality curve.
-8. **Use PDF on an invoice** to open the GST invoice print view.
-9. **Press Reset Demo** at the top right to restore the seeded state.
+   The Double-Billing Smart Guard flags it as a payment already received. Use **PDF** on any invoice to inspect the 18% GST print view.
+
+6. **Open What-If Simulator** and press **"Bad Day: 5 Clients +20 Days Late"** to see the −₹8,000 shortfall on `2026-12-10` and test **Apply Recovery Plan** against a multi-client crunch.
+7. **Open 90-Day Forecast** and toggle **Compare Reality** to inspect the Optimistic vs. Reality curves.
+8. **Press Reset** at the top right to restore the seeded baseline state.
 
 ---
 
@@ -111,105 +103,8 @@ Creative studios lose money in three predictable ways:
 Requires Node.js and npm.
 
 ```bash
-git clone https://github.com/likith-creator/studiopulse-hackathon.git
+git clone [https://github.com/likith-creator/studiopulse-hackathon.git](https://github.com/likith-creator/studiopulse-hackathon.git)
 cd studiopulse-hackathon
 npm install
 npm run dev
 ```
-
-Open the local URL printed by `npm run dev` in Chrome or Edge. Voice capture uses the Web Speech API, which works best in these browsers.
-
-To create a production build:
-
-```bash
-npm run build
-```
-
-**Optional:** AI Deep Parse needs a Gemini API key. Enter it in the app, and it is stored in `localStorage` under `studiopulse-gemini-key`. The app works without it.
-
-**Dependencies**
-- Runtime: `react` ^18.3.1, `react-dom` ^18.3.1, `lucide-react` ^0.441.0.
-- Development: `vite` ^5.4.0, `@vitejs/plugin-react` ^4.3.1, `tailwindcss` ^3.4.10, `postcss` ^8.4.41, `autoprefixer` ^10.4.20.
-- Scripts: `dev`, `build`, `preview`.
-
----
-
-## Architecture
-
-```text
-src/
-├── components/
-│   ├── ClientCheckoutModal.jsx
-│   ├── ComingSoon.jsx            (retired, not imported)
-│   ├── FollowUpDrawer.jsx
-│   ├── ForecastView.jsx
-│   ├── InvoicePrintModal.jsx
-│   ├── KpiCards.jsx
-│   ├── MorningBriefing.jsx
-│   ├── NewInvoiceModal.jsx
-│   ├── PriorityAlert.jsx
-│   ├── ReceivablesLedger.jsx
-│   ├── Sidebar.jsx               (retired, not imported)
-│   ├── Toast.jsx
-│   ├── TopBar.jsx                (retired, not imported)
-│   ├── UpcomingBillsPanel.jsx
-│   ├── WhatIfSimulator.jsx
-│   └── WhatsAppParserPanel.jsx
-├── utils/
-│   ├── cashForecast.js
-│   ├── format.js
-│   ├── whatIfSimulator.js
-│   └── whatsappParser.js
-├── data/
-│   └── defaults.js
-├── store.jsx
-├── App.jsx
-├── index.css
-└── main.jsx
-```
-
-All application state lives in one reducer in `src/store.jsx`. It handles five actions: `MARK_PAID`, `ADD_INVOICE`, `ADD_BILL`, `PAY_BILL` and `RESET`. Seed data comes from `src/data/defaults.js`, and state persists to `localStorage` under the key `studiopulse-state`. Reset Demo restores the seed values. There is no backend, and the UI is composed in `src/App.jsx` with four tabs: Command Center, Invoices, 90-Day Forecast and What-If Simulator.
-
----
-
-## Engineering Log: 16 Slices
-
-| Slice | Scope |
-|---|---|
-| 1 | App shell, receivables ledger, Mark Paid |
-| 2 | KPI cards and priority alert |
-| 3 | New Invoice modal |
-| 4 | WhatsApp parser |
-| 5 | Follow-up drawer |
-| 6 | Upcoming bills panel |
-| 7 | 90-day forecast |
-| 8 | Reality curve |
-| 9 | What-If simulator |
-| 10 | Morning briefing and ROI card |
-| 11 | UPI checkout |
-| 12 | Voice capture |
-| 13 | GST invoice print |
-| 14 | Visual overhaul |
-| 15 | Breathing room |
-| 16 | SVG logo and avatars |
-
----
-
-## Limitations & Honest Notes
-
-- **No backend or authentication.** Anyone using the browser has full access to the data.
-- **Data lives only in the browser.** Clearing site data or switching browsers removes it.
-- **No automated test suite.** Behaviour is checked by build output and manual use.
-- **The base forecast counts overdue invoices as cash from day one.** This is optimistic, and the What-If Simulator exists to test that assumption.
-- **The printed QR block is decorative.** It does not scan to anything.
-- **GSTIN, address and email on the invoice are fixed sample text.** They are not taken from user input.
-- **The 270× ROI figure is the brief's own claim.** ₹499 × 270 = ₹1,34,730, which exceeds the largest seed invoice (₹65,000), so it depends on recovering more than one invoice.
-- **The 4.5-hour weekly saving is unmeasured.**
-
----
-
-## Verification
-
-- `npm run build` passes with zero errors and zero warnings as of the last run.
-- There is no automated test suite.
-- UI behaviour is verified manually in the browser.
